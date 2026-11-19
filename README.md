@@ -194,11 +194,9 @@
 
 ### 4.1 계약을 상태머신으로 (백엔드)
 
-```text
-PROPOSAL → WAITING → NEGOTIATING_A(회사 작성) → NEGOTIATING_B(프리랜서 작성) → NEGOTIATING_C(최종 검토)
-         → IN_PROGRESS → COMPLETED_PENDING → COMPLETED
-파기: PROPOSAL ~ IN_PROGRESS 에서 요청 → 상대 확정 → 진행 전이면 계약 삭제, 진행중이면 CANCELLED
-```
+<p align="center">
+  <img src="docs/readme/state_machine.png" alt="계약 상태머신 — 상태별 전이 메서드, 파기 경로, 공통 검증 순서" width="900">
+</p>
 
 - 계약서를 보관만 하는 것이 아니라 **조건을 주고받는 과정**을 상태로 나눴습니다.
 - "이 상태에서만 가능한 일"을 `validateNegotiatingA()` 처럼 이름으로 드러내는 검증기를 따로 두고, 모든 계약 API가 **조회 → 당사자 확인 → 상태 확인 → 실행** 같은 모양을 갖게 했습니다.
