@@ -70,9 +70,9 @@
 
 > 흩어진 단계를 **하나의 계약 상태 흐름**으로 묶습니다.
 
-```text
-공고 지원 · 직접 제안 → 계약방 생성 → 계약서 작성 · 서명(협의) → 최종 승인 → 진행(컨펌 파일 · 채팅) → 완료 → 포트폴리오
-```
+<p align="center">
+  <img src="docs/readme/flow_state.png" alt="계약 상태 흐름 — 제안 · 지원부터 협의, 진행, 완료, 계약 파기까지" width="900">
+</p>
 
 | 목표 | 방법 |
 | :--- | :--- |
@@ -195,13 +195,14 @@
 ### 4.1 계약을 상태머신으로 (백엔드)
 
 ```text
-PROPOSAL → WAITING → NEGOTIATING_A(회사 작성) → NEGOTIATING_B(프리랜서 작성) → IN_PROGRESS → COMPLETED_PENDING → COMPLETED
-                                                                                └──────────── CANCELLED (취소 요청 → 상대 확정)
+PROPOSAL → WAITING → NEGOTIATING_A(회사 작성) → NEGOTIATING_B(프리랜서 작성) → NEGOTIATING_C(최종 검토)
+         → IN_PROGRESS → COMPLETED_PENDING → COMPLETED
+파기: PROPOSAL ~ IN_PROGRESS 에서 요청 → 상대 확정 → 진행 전이면 계약 삭제, 진행중이면 CANCELLED
 ```
 
 - 계약서를 보관만 하는 것이 아니라 **조건을 주고받는 과정**을 상태로 나눴습니다.
 - "이 상태에서만 가능한 일"을 `validateNegotiatingA()` 처럼 이름으로 드러내는 검증기를 따로 두고, 모든 계약 API가 **조회 → 당사자 확인 → 상태 확인 → 실행** 같은 모양을 갖게 했습니다.
-- 계약 취소는 한쪽이 바로 끝내지 않고, 요청을 남긴 뒤 상대가 확정하는 2단계입니다.
+- 계약 파기는 한쪽이 바로 끝내지 않고, 요청을 남긴 뒤 **상대가 확정**하는 2단계입니다. 요청한 사람은 직접 확정할 수 없고, 진행 전 계약은 첨부까지 지우고 진행 중 계약은 CANCELLED로 남깁니다. 전체 흐름은 [2. 기획 배경](#lancit의-접근)의 그림에 있습니다.
 - 종료일이 지난 계약은 매일 자정 스케줄러가 완료 대기로 넘깁니다.
 
 ### 4.2 인가를 AOP로 분리 (백엔드)
