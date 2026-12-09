@@ -66,4 +66,7 @@ public interface FileMapper {
     
     List<FileDTO> findTempSignatureByEmail(String email);
     
+
+    // 채팅 파일을 읽으려는 사람이 그 파일이 올라간 채팅방의 참여자인지
+    boolean isChatFileParticipant(@Param("fileId") int fileId, @Param("email") String email);
 }

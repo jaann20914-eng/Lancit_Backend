@@ -21,8 +21,11 @@ import com.ssafy.lancit.domain.file.dto.FileDTO;
 import com.ssafy.lancit.domain.file.event.FileDeleteEvent;
 import com.ssafy.lancit.domain.file.mapper.FileDeleteQueueMapper;
 import com.ssafy.lancit.domain.file.mapper.FileMapper;
+import com.ssafy.lancit.domain.contract.mapper.ContractMapper;
 import com.ssafy.lancit.domain.portfolio.dto.PortfolioDTO;
+import com.ssafy.lancit.domain.portfolio.dto.PortfolioProfileDTO;
 import com.ssafy.lancit.domain.portfolio.mapper.PortfolioMapper;
+import com.ssafy.lancit.domain.portfolio.mapper.PortfolioProfileMapper;
 import com.ssafy.lancit.domain.recruitment.application.mapper.ApplicationPortfolioSnapshotMapper;
 import com.ssafy.lancit.domain.recruitment.application.mapper.ApplicationProfileSnapshotMapper;
 import com.ssafy.lancit.global.enums.FileParentType;
@@ -43,14 +46,19 @@ public class FileService {
     private final GcsSignedUrlUtil gcsSignedUrlUtil;
     private final ApplicationEventPublisher eventPublisher;
     private final FileDeleteQueueMapper fileDeleteQueueMapper;
+    private final FileDeleteQueueService fileDeleteQueueService;
     private final PortfolioMapper portfolioMapper;
     private final ApplicationPortfolioSnapshotMapper applicationPortfolioSnapshotMapper;
     private final ApplicationProfileSnapshotMapper applicationProfileSnapshotMapper;
+    private final ContractMapper contractMapper;
+    private final PortfolioProfileMapper portfolioProfileMapper;
     
     private final CacheManager cacheManager;
     
     // 파일 업로드 - GCS 먼저 업로드 후 DB 저장
-    // GCS 성공 + DB 실패 시 GCS 수동 롤백 처리
+    // GCS는 DB 트랜잭션에 묶이지 않으므로, 업로드에 성공한 객체마다 트랜잭션 종료 결과를 지켜본다.
+    // 이 메서드 안에서 실패하든, 이 메서드를 부른 상위 작업(예: 계약 최종 승인)이 나중에 실패하든
+    // 트랜잭션이 롤백되면 올린 객체를 지우고, 지우지 못하면 독립 트랜잭션으로 재시도 큐에 남긴다.
     @Transactional
     public List<FileDTO> upload(List<MultipartFile> files, FileParentType parentType,
                           Integer parentId, String email, String role) {
@@ -84,6 +92,8 @@ public class FileService {
     		String sysName=null;
 			try {
 				sysName = gcsService.upload(file, parentType);
+				// DB INSERT보다 먼저 등록한다. INSERT가 실패해도 이 객체가 정리 대상에 들어간다.
+				registerUploadCompensation(sysName);
 				FileDTO dto = FileDTO.builder()
 						.userEmail("user".equalsIgnoreCase(role) ? email : null) // 유저면 유저로 
 						.companyEmail("user".equalsIgnoreCase(role) ? null : email)// 회사면 회사로
@@ -99,15 +109,54 @@ public class FileService {
 				
 				
 			} catch (Exception e) {
-			    e.printStackTrace(); // TODO 지원 : 개발 완료 후 삭제
-			    if (sysName != null) {
-			        result.forEach(uploaded -> gcsService.deleteByPath(uploaded.getSysName()));
-			        gcsService.deleteByPath(sysName); // 현재 실패한 파일 롤백
+			    log.error("[File] 업로드 실패 — 트랜잭션 롤백 시 이번 요청에서 올린 GCS 객체를 정리한다", e);
+			    // 트랜잭션 밖에서 불린 경우에는 롤백 신호가 오지 않으므로 지금 바로 정리한다.
+			    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			        result.forEach(uploaded -> compensateUpload(uploaded.getSysName()));
+			        final String failedPath = sysName;
+			        if (failedPath != null && result.stream().noneMatch(u -> failedPath.equals(u.getSysName()))) {
+			            compensateUpload(failedPath);
+			        }
 			    }
 			    throw new CustomException(ErrorCode.FILE_UPLOAD_FAILED);
 			}
     	}
         return result;
+    }
+
+    /**
+     * 업로드한 GCS 객체를 트랜잭션 결과에 묶는다.
+     * 커밋되면 그대로 두고, 롤백되면 보상 삭제한다.
+     */
+    private void registerUploadCompensation(String uploadedPath) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                    compensateUpload(uploadedPath);
+                }
+            }
+        });
+    }
+
+    /**
+     * 보상 삭제. 삭제 실패를 삼키지 않고 받아서, 독립 트랜잭션으로 재시도 큐에 남긴다.
+     * 큐 저장까지 실패하면 외부 기록이 남지 않으므로 경로를 error 로그로 남긴다.
+     */
+    private void compensateUpload(String uploadedPath) {
+        try {
+            gcsService.deleteByPathOrThrow(uploadedPath);
+        } catch (Exception deleteFailure) {
+            log.warn("[GCS] 보상 삭제 실패 — 재시도 큐에 기록: {}", uploadedPath, deleteFailure);
+            try {
+                fileDeleteQueueService.enqueue(uploadedPath);
+            } catch (Exception queueFailure) {
+                log.error("[GCS] 보상 삭제·큐 기록 모두 실패 — 수동 정리 필요: {}", uploadedPath, queueFailure);
+            }
+        }
     }
 
     private void validatePortfolioUpload(FileParentType parentType, Integer parentId,
@@ -172,19 +221,73 @@ public class FileService {
         return gcsSignedUrlUtil.generateForImage(dto.getUploadPath());
     }
 
+    /**
+     * 파일 읽기 권한 — Signed URL·다운로드를 내주기 전에 파일 유형(parent type)별로 업무 관계를 확인한다.
+     *
+     * <p><b>기본 거부.</b> 예전에는 프로필·포트폴리오만 검사하고 나머지 유형(계약서·채팅·임시 파일 등)은
+     * 그대로 통과시켜, 로그인한 아무 사용자나 fileId만 바꿔 남의 계약서 주소를 받을 수 있었다.
+     * 새 유형을 추가하면 여기에 규칙을 넣기 전까지 거부된다.</p>
+     *
+     * <ul>
+     *   <li>개인 파일(PROFILE·PORTFOLIO_PROFILE·APPLICATION_PROFILE·TEMP·TEMP_SIGNATURE) → 소유자</li>
+     *   <li>계약 파일(CONTRACT) → 그 계약의 당사자(회사·프리랜서)</li>
+     *   <li>채팅 파일(CHAT) → 그 채팅방 참여자</li>
+     *   <li>포트폴리오 파일(PORTFOLIO_BANNER·PORTFOLIO_FILE) → 소유자 또는 공개 포트폴리오</li>
+     *   <li>공고 이미지(RECRUITMENT_IMAGE) → 로그인 사용자 누구나 (공고 자체가 공개 정보)</li>
+     * </ul>
+     */
     public void validateReadAccess(int fileId, String viewerEmail) {
         FileDTO file = findById(fileId);
-        if (FileParentType.PROFILE.equals(file.getParentType())
-                || FileParentType.PORTFOLIO_PROFILE.equals(file.getParentType())
-                || FileParentType.APPLICATION_PROFILE.equals(file.getParentType())) {
-            requireFileOwner(file, viewerEmail);
-            return;
+        FileParentType type = file.getParentType();
+        if (type == null) {
+            throw new CustomException(ErrorCode.FORBIDDEN);
         }
-        if (!FileParentType.PORTFOLIO_BANNER.equals(file.getParentType())
-                && !FileParentType.PORTFOLIO_FILE.equals(file.getParentType())) {
-            return;
+        switch (type) {
+            case PROFILE, PORTFOLIO_PROFILE, APPLICATION_PROFILE, TEMP, TEMP_SIGNATURE -> requireFileOwner(file, viewerEmail);
+            case CONTRACT -> {
+                if (file.getParentId() == null || !contractMapper.isParticipant(file.getParentId(), viewerEmail)) {
+                    throw new CustomException(ErrorCode.FORBIDDEN);
+                }
+            }
+            case CHAT -> {
+                if (!fileMapper.isChatFileParticipant(fileId, viewerEmail)) {
+                    throw new CustomException(ErrorCode.FORBIDDEN);
+                }
+            }
+            case PORTFOLIO_BANNER, PORTFOLIO_FILE -> {
+                PortfolioDTO portfolio = portfolioOf(file);
+                if (!viewerEmail.equals(portfolio.getEmail()) && !Boolean.TRUE.equals(portfolio.getIsPublic())) {
+                    throw new CustomException(ErrorCode.FORBIDDEN);
+                }
+            }
+            case RECRUITMENT_IMAGE -> {
+                // 공고 이미지는 로그인 사용자에게 공개
+            }
+            default -> throw new CustomException(ErrorCode.FORBIDDEN);
         }
+    }
 
+    /**
+     * 토큰 없이 부를 수 있는 public-url 전용 검사. 공개로 설정된 포트폴리오 자료만 허용한다.
+     * 예전에는 권한 검사 없이 모든 유형의 Signed URL을 발급해, fileId만 알면 계약서까지 받을 수 있었다.
+     */
+    public void validatePublicAccess(int fileId) {
+        FileDTO file = findById(fileId);
+        FileParentType type = file.getParentType();
+        if (FileParentType.PORTFOLIO_BANNER.equals(type) || FileParentType.PORTFOLIO_FILE.equals(type)) {
+            if (Boolean.TRUE.equals(portfolioOf(file).getIsPublic())) {
+                return;
+            }
+        } else if (FileParentType.PORTFOLIO_PROFILE.equals(type) && file.getUserEmail() != null) {
+            PortfolioProfileDTO profile = portfolioProfileMapper.findByFreelancerEmail(file.getUserEmail());
+            if (profile != null && Boolean.TRUE.equals(profile.getIsPortfolioPublic())) {
+                return;
+            }
+        }
+        throw new CustomException(ErrorCode.FORBIDDEN);
+    }
+
+    private PortfolioDTO portfolioOf(FileDTO file) {
         if (file.getParentId() == null) {
             throw new CustomException(ErrorCode.FORBIDDEN);
         }
@@ -192,9 +295,7 @@ public class FileService {
         if (portfolio == null) {
             throw new CustomException(ErrorCode.PORTFOLIO_NOT_FOUND);
         }
-        if (!viewerEmail.equals(portfolio.getEmail()) && !Boolean.TRUE.equals(portfolio.getIsPublic())) {
-            throw new CustomException(ErrorCode.FORBIDDEN);
-        }
+        return portfolio;
     }
 
     private void requireFileOwner(FileDTO file, String viewerEmail) {

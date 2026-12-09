@@ -169,4 +169,14 @@
 	</select>
 	
 	
+	<!-- 채팅 파일 열람 권한: 파일 → 메시지 → 채팅방의 회사·프리랜서 중 한 명이어야 한다 -->
+	<select id="isChatFileParticipant" resultType="boolean">
+	    SELECT COUNT(*) > 0
+	    FROM message_file mf
+	    JOIN message m ON m.message_id = mf.message_id
+	    JOIN chat_room cr ON cr.chat_room_id = m.chat_room_id
+	    WHERE mf.file_id = #{fileId}
+	      AND (cr.company_email = #{email} OR cr.freelancer_email = #{email})
+	</select>
+
 </mapper>
