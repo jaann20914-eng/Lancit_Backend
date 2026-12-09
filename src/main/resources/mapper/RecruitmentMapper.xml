@@ -396,4 +396,17 @@
 	    )
 	</select>
 
+	<!-- isProposable의 목록 버전: 공고마다 한 번씩 부르던 N+1을 IN 한 번으로.
+	     조건은 isProposable과 같고, 결과에 나온 id가 '제안 불가' 공고다. -->
+	<select id="findNotProposableIds" resultType="int">
+	    SELECT DISTINCT recruitment_id
+	    FROM contract
+	    WHERE recruitment_id IN
+	    <foreach collection="recruitmentIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+	    AND (
+	        freelancer_email = #{freelancerEmail}
+	        OR status NOT IN ('WAITING', 'CANCELLED')
+	    )
+	</select>
+
 </mapper>

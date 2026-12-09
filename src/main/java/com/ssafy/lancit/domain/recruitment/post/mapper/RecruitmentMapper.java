@@ -67,4 +67,8 @@ public interface RecruitmentMapper {
     
     boolean isProposable(@Param("recruitmentId") int recruitmentId, 
             @Param("freelancerEmail") String freelancerEmail);
+
+    // 목록용: 이 프리랜서에게 제안할 수 없는 공고 id들 (이미 제안했거나 다른 사람과 계약이 진행 중)
+    List<Integer> findNotProposableIds(@Param("recruitmentIds") List<Integer> recruitmentIds,
+            @Param("freelancerEmail") String freelancerEmail);
 }

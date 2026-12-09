@@ -1,7 +1,10 @@
 package com.ssafy.lancit.domain.file.service;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
@@ -219,6 +222,25 @@ public class FileService {
     public String getSignedUrl(int fileId) {
         FileDTO dto = findById(fileId);
         return gcsSignedUrlUtil.generateForImage(dto.getUploadPath());
+    }
+
+    /**
+     * 목록 화면용 일괄 발급 — fileId 묶음을 IN 쿼리 한 번으로 읽고 Signed URL을 만든다.
+     * Signed URL 서명은 로컬 연산이라 DB 왕복만 줄이면 된다. 없는 파일은 결과 맵에서 빠진다.
+     */
+    public Map<Integer, String> getSignedUrls(Collection<Integer> fileIds) {
+        Map<Integer, String> urls = new HashMap<>();
+        if (fileIds == null || fileIds.isEmpty()) {
+            return urls;
+        }
+        List<Integer> distinct = fileIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return urls;
+        }
+        for (FileDTO file : fileMapper.findByIds(distinct)) {
+            urls.put(file.getFileId(), gcsSignedUrlUtil.generateForImage(file.getUploadPath()));
+        }
+        return urls;
     }
 
     /**

@@ -96,10 +96,12 @@ public class RecruitmentService {
 //        List<RecruitmentListItemResponse> content = list.stream()
 //                .map(dto -> toListResponse(dto, techStacks.get(dto.getRecruitmentId()), companyEmail, role, false, null))
 //                .toList();
+        // 제안 가능 여부: 공고마다 isProposable을 부르던 N+1(목록 100건 → 쿼리 100번)을
+        // 공고 id 묶음 IN 조회 1번으로 바꿨다. 판정 조건은 isProposable과 같다.
+        Set<Integer> notProposable = findNotProposableIds(list, freelancerEmail);
         List<RecruitmentListItemResponse> content = list.stream()
         	    .map(dto -> {
-        	        boolean proposable = freelancerEmail == null || 
-        	            recruitmentMapper.isProposable(dto.getRecruitmentId(), freelancerEmail);
+        	        boolean proposable = !notProposable.contains(dto.getRecruitmentId());
         	        
         	        return toListResponse(dto, techStacks.get(dto.getRecruitmentId()), companyEmail, role, false, null)
         	                .toBuilder()
@@ -112,6 +114,14 @@ public class RecruitmentService {
 
     
     
+    private Set<Integer> findNotProposableIds(List<RecruitmentDTO> list, String freelancerEmail) {
+        if (freelancerEmail == null || list.isEmpty()) {
+            return Set.of();
+        }
+        List<Integer> ids = list.stream().map(RecruitmentDTO::getRecruitmentId).toList();
+        return new HashSet<>(recruitmentMapper.findNotProposableIds(ids, freelancerEmail));
+    }
+
     public PageResponse<RecruitmentListItemResponse> getBookmarkedList(String freelancerEmail,
                                                                        String role,
                                                                        RecruitmentSearchCondition condition,
