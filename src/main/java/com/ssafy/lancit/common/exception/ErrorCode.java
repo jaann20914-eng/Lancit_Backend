@@ -34,6 +34,7 @@ public enum ErrorCode {
     // 계약
     CONTRACT_IN_PROGRESS(HttpStatus.CONFLICT, "진행 중인 계약이 존재하여 탈퇴할 수 없습니다."),
     CONTRACT_ALREADY_EXISTS(HttpStatus.CONFLICT, "동일 공고와 프리랜서의 진행 중인 계약이 이미 존재합니다."),
+    CONTRACT_ALREADY_PROCESSED(HttpStatus.CONFLICT, "이미 처리된 계약입니다. 새로고침 후 다시 확인해 주세요."),
     PDF_GENERATION_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "게약서 pdf 생성에 실패했습니다"),
 
 
