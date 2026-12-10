@@ -884,7 +884,7 @@ class ContractServiceTest {
         }
 
         @Test
-        @DisplayName("NEGOTIATING 단계 완전삭제: contract_file 파일들 deleteBySystem + deleteContract")
+        @DisplayName("NEGOTIATING 단계 완전삭제: 상태 선점 후 contract_file 파일들 deleteBySystem + deleteContract")
         void negotiating_fullDelete() {
             ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_B);
             when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
@@ -903,7 +903,10 @@ class ContractServiceTest {
             verify(fileService).deleteBySystem(10);
             verify(fileService).deleteBySystem(11);
             verify(contractMapper).deleteContract(CONTRACT_ID);
-            verify(contractMapper, never()).transitionStatus(any(), any(), any());
+            // 삭제 전에 상태를 먼저 선점한다 — 동시에 들어온 승인·발송과 겹치면 한쪽만 통과
+            org.mockito.InOrder order = org.mockito.Mockito.inOrder(contractMapper);
+            order.verify(contractMapper).transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_B, ContractStatus.CANCELLED);
+            order.verify(contractMapper).deleteContract(CONTRACT_ID);
         }
 
         @Test

@@ -789,11 +789,13 @@ class RecruitmentServiceTest {
                 .status(RecruitmentStatus.OPEN)
                 .workLocation("서울")
                 .budget(1_000_000)
-                .recruitmentStartAt(LocalDateTime.of(2026, 6, 1, 0, 0))
-                .recruitmentEndAt(LocalDateTime.of(2026, 6, 30, 0, 0))
-                .contractStartAt(LocalDateTime.of(2026, 7, 1, 0, 0))
-                .contractEndAt(LocalDateTime.of(2026, 8, 1, 0, 0))
-                .createdAt(LocalDateTime.of(2026, 6, 1, 0, 0))
+                // 모집 기간을 오늘 기준으로 잡는다. 날짜를 고정해 두면 마감일이 지나는 순간
+                // OPEN 공고가 EXPIRED로 바뀌어 '지원 가능' 테스트가 날짜에 따라 깨진다.
+                .recruitmentStartAt(LocalDateTime.now().minusDays(7))
+                .recruitmentEndAt(LocalDateTime.now().plusDays(30))
+                .contractStartAt(LocalDateTime.now().plusDays(31))
+                .contractEndAt(LocalDateTime.now().plusDays(60))
+                .createdAt(LocalDateTime.now().minusDays(7))
                 .applicantCount(0)
                 .build();
     }

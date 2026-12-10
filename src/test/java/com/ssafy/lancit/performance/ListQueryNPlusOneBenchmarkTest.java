@@ -31,7 +31,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  * <p>쿼리 수와 p95를 표준 출력으로 남긴다. 임시 테이블만 만들고 지운다.</p>
  * <pre>
  * docker run -d --name lancit-mysql -e MYSQL_ROOT_PASSWORD=pw -e MYSQL_DATABASE=lancit_perf -p 3307:3306 mysql:8.4
- * LANCIT_PERF_DB_URL=jdbc:mysql://127.0.0.1:3307/lancit_perf LANCIT_PERF_DB_USER=root LANCIT_PERF_DB_PASSWORD=pw \
+ * LANCIT_PERF_DB_URL=jdbc:mysql://127.0.0.1:3307/lancit_perf?allowPublicKeyRetrieval=true&useSSL=false LANCIT_PERF_DB_USER=root LANCIT_PERF_DB_PASSWORD=pw \
  *   ./mvnw test -Dtest=ListQueryNPlusOneBenchmarkTest
  * </pre>
  */
