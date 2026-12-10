@@ -226,6 +226,17 @@ class FileServiceUploadCompensationTest {
         given(gcsService.upload(any(), any())).willAnswer(inv -> "contract/file-" + seq.incrementAndGet());
     }
 
+    @Test
+    @DisplayName("형식이 맞지 않는 파일이 하나라도 섞이면 아무것도 GCS에 올리지 않는다")
+    void invalidFileType_rejectedBeforeAnyUpload() {
+        List<MultipartFile> mixed = new ArrayList<>(files(2));
+        mixed.add(new MockMultipartFile("files", "setup.exe", "application/octet-stream", new byte[]{1}));
+
+        assertThatThrownBy(() -> fileService.upload(mixed, FileParentType.CONTRACT, 1, EMAIL, "COMPANY"))
+                .isInstanceOf(CustomException.class);
+        verify(gcsService, never()).upload(any(), any());
+    }
+
     private static List<MultipartFile> files(int n) {
         List<MultipartFile> list = new ArrayList<>();
         for (int i = 1; i <= n; i++) {

@@ -70,6 +70,8 @@ public class FileService {
                           Integer parentId, String email, String role) {
 
         validatePortfolioUpload(parentType, parentId, email, role);
+        // 형식 검사는 GCS에 올리기 전에 전부 끝낸다 — 하나라도 거부되면 아무것도 올리지 않는다
+        files.forEach(file -> FileUploadPolicy.validate(file, parentType));
     	
     	// TEMP 업로드 시 기존 TEMP 파일 삭제 큐에 추가
         // (여러 번 바꿨을 때 이전 TEMP 파일 정리)
