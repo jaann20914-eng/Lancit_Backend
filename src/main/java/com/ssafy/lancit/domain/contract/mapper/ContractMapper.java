@@ -81,7 +81,8 @@ public interface ContractMapper {
     );
 
     // 계약 종료일 경과 대상 조회
-    List<Integer> findCompletedPendingTargets();
+    // 완료 대기 전환 대상 — 알림에 필요한 당사자 이메일까지 한 번에 읽는다 (계약마다 findById 하던 N+1 제거)
+    List<ContractDTO> findCompletedPendingTargets();
     
     //진행중인 계약 있는지 확인
     boolean existsActiveContractByEmail(
