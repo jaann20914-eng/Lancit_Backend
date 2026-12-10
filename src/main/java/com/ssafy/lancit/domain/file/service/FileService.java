@@ -2,10 +2,13 @@ package com.ssafy.lancit.domain.file.service;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -225,20 +228,58 @@ public class FileService {
     }
 
     /**
-     * 목록 화면용 일괄 발급 — fileId 묶음을 IN 쿼리 한 번으로 읽고 Signed URL을 만든다.
-     * Signed URL 서명은 로컬 연산이라 DB 왕복만 줄이면 된다. 없는 파일은 결과 맵에서 빠진다.
+     * 목록 화면용 일괄 발급 — 단건 {@link #getSignedUrl}과 같은 Redis 캐시("signedUrl", 6일)를 쓴다.
+     *
+     * <ol>
+     *   <li>중복 ID를 지운다 (같은 파일은 조회·서명 1번)</li>
+     *   <li>캐시에 있는 URL은 그대로 쓴다</li>
+     *   <li>캐시에 없는 ID만 묶어 {@code WHERE file_id IN (...)} 1번 조회 → 서명 → 같은 캐시에 저장</li>
+     * </ol>
+     *
+     * 예전 방식은 목록을 돌며 단건을 불러, 캐시가 비어 있으면 항목마다 DB를 조회했다(N+1).
+     * 캐시 키·TTL은 단건과 같아 두 경로가 서로의 캐시를 그대로 재사용한다.
+     * 서명은 GCS 호출이 아니라 로컬 연산이라 DB 왕복만 묶으면 된다.
+     * 없는 파일이 섞여 있으면 단건과 같이 FILE_NOT_FOUND.
      */
     public Map<Integer, String> getSignedUrls(Collection<Integer> fileIds) {
-        Map<Integer, String> urls = new HashMap<>();
+        Map<Integer, String> urls = new LinkedHashMap<>();
         if (fileIds == null || fileIds.isEmpty()) {
             return urls;
         }
-        List<Integer> distinct = fileIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
-        if (distinct.isEmpty()) {
+        Set<Integer> ids = new LinkedHashSet<>();
+        for (Integer id : fileIds) {
+            if (id != null) {
+                ids.add(id);
+            }
+        }
+        if (ids.isEmpty()) {
             return urls;
         }
-        for (FileDTO file : fileMapper.findByIds(distinct)) {
-            urls.put(file.getFileId(), gcsSignedUrlUtil.generateForImage(file.getUploadPath()));
+
+        Cache cache = cacheManager.getCache("signedUrl");
+        List<Integer> misses = new ArrayList<>();
+        for (Integer id : ids) {
+            String cached = cache == null ? null : cache.get(id, String.class);
+            if (cached != null) {
+                urls.put(id, cached);
+            } else {
+                misses.add(id);
+            }
+        }
+        if (misses.isEmpty()) {
+            return urls;    // 전부 캐시 적중 — DB 조회 0번
+        }
+
+        List<FileDTO> files = fileMapper.findByIds(misses);
+        if (files.size() != misses.size()) {
+            throw new CustomException(ErrorCode.FILE_NOT_FOUND);
+        }
+        for (FileDTO file : files) {
+            String url = gcsSignedUrlUtil.generateForImage(file.getUploadPath());
+            urls.put(file.getFileId(), url);
+            if (cache != null) {
+                cache.put(file.getFileId(), url);
+            }
         }
         return urls;
     }
