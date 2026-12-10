@@ -49,10 +49,12 @@
 
 
     <!-- 상태 변경 -->
-    <update id="updateStatus">
+    <!-- 조건부 상태 전이: 현재 상태가 from인 행만 to로 바꾼다. 반환값 0이면 다른 요청이 먼저 바꾼 것 -->
+    <update id="transitionStatus">
         UPDATE contract
-        SET status = #{status}
+        SET status = #{to}
         WHERE contract_id = #{contractId}
+          AND status = #{from}
     </update>
 
 

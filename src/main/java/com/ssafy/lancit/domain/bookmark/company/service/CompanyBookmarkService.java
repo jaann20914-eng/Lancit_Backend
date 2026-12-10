@@ -1,6 +1,8 @@
 package com.ssafy.lancit.domain.bookmark.company.service;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -115,14 +117,13 @@ public class CompanyBookmarkService {
     	                pageRequest.getOffset(),
     	                pageRequest.getSize());
 
+    	// 프로필 이미지 Signed URL: 행마다 file을 조회하던 N+1(목록 100건 → 쿼리 100번)을
+    	// fileId 묶음 IN 조회 1번으로 바꿨다. 서명 자체는 로컬 연산이라 DB 왕복만 줄이면 된다.
+    	Map<Integer, String> urls = fileService.getSignedUrls(
+    	        list.stream().map(TalentListDTO::getProfileFileId).filter(Objects::nonNull).toList());
     	for (TalentListDTO dto : list) {
-
     	    if (dto.getProfileFileId() != null) {
-
-    	        String signedUrl =
-    	                fileService.getSignedUrl(dto.getProfileFileId());
-
-    	        dto.setProfileImageUrl(signedUrl);
+    	        dto.setProfileImageUrl(urls.get(dto.getProfileFileId()));
     	    }
     	}
 

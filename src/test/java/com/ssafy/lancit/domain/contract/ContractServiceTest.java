@@ -97,6 +97,8 @@ class ContractServiceTest {
                 applicationMapper
         );
         securityUtilMock = Mockito.mockStatic(SecurityUtil.class);
+        // 조건부 상태 전이는 기본적으로 성공(영향 행 1)으로 둔다. 충돌 테스트에서만 0으로 바꾼다.
+        when(contractMapper.transitionStatus(any(), any(), any())).thenReturn(1);
     }
 
     @AfterEach
@@ -394,20 +396,20 @@ class ContractServiceTest {
             verify(contractValidator).validateCompany(contract);
             verify(contractValidator).validateWaiting(contract);
             verify(contractDocumentMapper).insert(any(ContractDocumentDTO.class));
-            verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_A);
+            verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.NEGOTIATING_A));
         }
 
         @Test
-        @DisplayName("document insert 후 상태변경 순서 보장 (InOrder)")
-        void insertBeforeStatusChange_order() {
+        @DisplayName("상태 선점 후 document insert 순서 보장 (InOrder) — 중복 시작 시 빈 계약서가 두 번 생기지 않음")
+        void statusClaimBeforeInsert_order() {
             ContractDTO contract = contractOf(ContractStatus.WAITING);
             when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
 
             contractService.startContract(CONTRACT_ID);
 
             InOrder inOrder = Mockito.inOrder(contractDocumentMapper, contractMapper);
+            inOrder.verify(contractMapper).transitionStatus(CONTRACT_ID, ContractStatus.WAITING, ContractStatus.NEGOTIATING_A);
             inOrder.verify(contractDocumentMapper).insert(any());
-            inOrder.verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_A);
         }
 
         @Test
@@ -424,7 +426,7 @@ class ContractServiceTest {
                     .isEqualTo(ErrorCode.FORBIDDEN);
 
             verify(contractDocumentMapper, never()).insert(any());
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
         }
     }
 
@@ -459,7 +461,7 @@ class ContractServiceTest {
             contractService.sendByCompany(CONTRACT_ID, new HashMap<>());
 
             InOrder inOrder = Mockito.inOrder(contractMapper, notificationService);
-            inOrder.verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_B);
+            inOrder.verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.NEGOTIATING_B));
             inOrder.verify(notificationService).markSpecificTypeAsRead(any(), any(), any());
         }
 
@@ -542,6 +544,47 @@ class ContractServiceTest {
     class ApproveContract {
 
         @Test
+        @DisplayName("동시 승인 - 다른 요청이 먼저 상태를 바꿨으면(영향 행 0) CONTRACT_ALREADY_PROCESSED, PDF 생성 안됨")
+        void concurrentApprove_loser_isBlockedBeforePdf() {
+            ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_C);
+            when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
+            when(contractDocumentMapper.findByContractId(CONTRACT_ID))
+                    .thenReturn(ContractDocumentDTO.builder().contractId(CONTRACT_ID).build());
+            when(contractFileMapper.findPdfByContractId(CONTRACT_ID)).thenReturn(null);
+            when(contractMapper.transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_C, ContractStatus.IN_PROGRESS))
+                    .thenReturn(0);
+
+            assertThatThrownBy(() -> contractService.approveContract(CONTRACT_ID))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.CONTRACT_ALREADY_PROCESSED);
+
+            verify(contractPdfService, never()).generateContractPdf(any());
+            verify(fileService, never()).uploadContractPdf(any(), any(), any());
+            verify(contractFileMapper, never()).insert(any());
+        }
+
+        @Test
+        @DisplayName("상태 선점이 PDF 생성보다 먼저 일어난다 (InOrder)")
+        void claimBeforePdf_order() {
+            ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_C);
+            when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
+            ContractDocumentDTO doc = ContractDocumentDTO.builder().contractId(CONTRACT_ID).build();
+            when(contractDocumentMapper.findByContractId(CONTRACT_ID)).thenReturn(doc);
+            when(contractFileMapper.findPdfByContractId(CONTRACT_ID)).thenReturn(null);
+            when(contractPdfService.generateContractPdf(doc)).thenReturn(new byte[]{1});
+            when(fileService.uploadContractPdf(any(), eq(CONTRACT_ID), eq(COMPANY_EMAIL)))
+                    .thenReturn(FileDTO.builder().fileId(99).build());
+
+            contractService.approveContract(CONTRACT_ID);
+
+            InOrder inOrder = Mockito.inOrder(contractMapper, contractPdfService, fileService);
+            inOrder.verify(contractMapper).transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_C, ContractStatus.IN_PROGRESS);
+            inOrder.verify(contractPdfService).generateContractPdf(doc);
+            inOrder.verify(fileService).uploadContractPdf(any(), eq(CONTRACT_ID), eq(COMPANY_EMAIL));
+        }
+
+        @Test
         @DisplayName("정상 - PDF 생성 + GCS 업로드 + contract_file insert + confirmedAt 기록 + IN_PROGRESS")
         void success() {
             ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_C);
@@ -560,7 +603,7 @@ class ContractServiceTest {
 
             verify(contractFileMapper).insert(any(ContractFileDTO.class));
             verify(contractDocumentMapper).updateConfirmedAt(CONTRACT_ID);
-            verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.IN_PROGRESS);
+            verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.IN_PROGRESS));
         }
 
         @Test
@@ -576,7 +619,7 @@ class ContractServiceTest {
                     .isEqualTo(ErrorCode.NOT_FOUND);
 
             verify(contractPdfService, never()).generateContractPdf(any());
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
         }
 
         @Test
@@ -598,7 +641,7 @@ class ContractServiceTest {
         }
 
         @Test
-        @DisplayName("PDF 생성 실패 시 PDF_GENERATION_FAILED, 상태변경/파일 insert 안됨")
+        @DisplayName("PDF 생성 실패 시 PDF_GENERATION_FAILED, 파일 insert 안됨 (선점한 상태는 트랜잭션 롤백으로 복구)")
         void pdfFails_throws() {
             ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_C);
             when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
@@ -613,7 +656,7 @@ class ContractServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(ErrorCode.PDF_GENERATION_FAILED);
 
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper).transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_C, ContractStatus.IN_PROGRESS);
             verify(contractFileMapper, never()).insert(any());
         }
 
@@ -663,7 +706,7 @@ class ContractServiceTest {
 
             verify(contractValidator).validateCompany(contract);
             verify(contractValidator).validateCompletedPending(contract);
-            verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.COMPLETED);
+            verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.COMPLETED));
             verify(notificationService).createNotification(
                     FREELANCER_EMAIL, NotificationType.CONTRACT_COMPLETED, CONTRACT_ID);
         }
@@ -681,7 +724,7 @@ class ContractServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(ErrorCode.FORBIDDEN);
 
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
             verify(notificationService, never()).createNotification(any(), any(), any());
         }
 
@@ -698,7 +741,7 @@ class ContractServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(ErrorCode.INVALID_INPUT);
 
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
         }
     }
 
@@ -778,6 +821,26 @@ class ContractServiceTest {
     class CancelContract {
 
         @Test
+        @DisplayName("파기와 최종 승인이 겹쳐 상태가 이미 바뀌었으면 CONTRACT_ALREADY_PROCESSED, 계약·파일 그대로")
+        void cancelLosesRaceWithApprove() {
+            ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_C);
+            when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
+            when(contractCancelRequestMapper.existsByContractId(CONTRACT_ID)).thenReturn(true);
+            when(contractCancelRequestMapper.findRequesterEmail(CONTRACT_ID)).thenReturn(FREELANCER_EMAIL);
+            securityUtilMock.when(SecurityUtil::getCurrentEmail).thenReturn(COMPANY_EMAIL);
+            when(contractMapper.transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_C, ContractStatus.CANCELLED))
+                    .thenReturn(0);
+
+            assertThatThrownBy(() -> contractService.cancelContract(CONTRACT_ID))
+                    .isInstanceOf(CustomException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(ErrorCode.CONTRACT_ALREADY_PROCESSED);
+
+            verify(contractMapper, never()).deleteContract(any());
+            verify(fileService, never()).deleteBySystem(org.mockito.ArgumentMatchers.anyInt());
+        }
+
+        @Test
         @DisplayName("IN_PROGRESS -> CANCELLED: PDF 삭제 + 상태변경 + 양쪽 알림 클리어")
         void inProgress_statusChange_and_pdfDelete() {
             ContractDTO contract = contractOf(ContractStatus.IN_PROGRESS);
@@ -796,7 +859,7 @@ class ContractServiceTest {
             verify(contractFileMapper).delete(1);
             verify(fileService).deleteBySystem(99);
             // 상태변경 (deleteContract 아님)
-            verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.CANCELLED);
+            verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.CANCELLED));
             verify(contractMapper, never()).deleteContract(any());
             // 양쪽 CANCEL_REQUEST 알림 클리어
             verify(notificationService).markSpecificTypeAsRead(
@@ -817,11 +880,11 @@ class ContractServiceTest {
 
             contractService.cancelContract(CONTRACT_ID);
 
-            verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.CANCELLED);
+            verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.CANCELLED));
         }
 
         @Test
-        @DisplayName("NEGOTIATING 단계 완전삭제: contract_file 파일들 deleteBySystem + deleteContract")
+        @DisplayName("NEGOTIATING 단계 완전삭제: 상태 선점 후 contract_file 파일들 deleteBySystem + deleteContract")
         void negotiating_fullDelete() {
             ContractDTO contract = contractOf(ContractStatus.NEGOTIATING_B);
             when(contractValidator.getContractOrThrow(CONTRACT_ID)).thenReturn(contract);
@@ -840,7 +903,10 @@ class ContractServiceTest {
             verify(fileService).deleteBySystem(10);
             verify(fileService).deleteBySystem(11);
             verify(contractMapper).deleteContract(CONTRACT_ID);
-            verify(contractMapper, never()).updateStatus(any(), any());
+            // 삭제 전에 상태를 먼저 선점한다 — 동시에 들어온 승인·발송과 겹치면 한쪽만 통과
+            org.mockito.InOrder order = org.mockito.Mockito.inOrder(contractMapper);
+            order.verify(contractMapper).transitionStatus(CONTRACT_ID, ContractStatus.NEGOTIATING_B, ContractStatus.CANCELLED);
+            order.verify(contractMapper).deleteContract(CONTRACT_ID);
         }
 
         @Test
@@ -855,7 +921,7 @@ class ContractServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(ErrorCode.INVALID_INPUT);
 
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
             verify(contractMapper, never()).deleteContract(any());
         }
 
@@ -873,7 +939,7 @@ class ContractServiceTest {
                     .extracting("errorCode")
                     .isEqualTo(ErrorCode.FORBIDDEN);
 
-            verify(contractMapper, never()).updateStatus(any(), any());
+            verify(contractMapper, never()).transitionStatus(any(), any(), any());
             verify(contractMapper, never()).deleteContract(any());
         }
 
@@ -890,7 +956,7 @@ class ContractServiceTest {
             contractService.cancelContract(CONTRACT_ID);
 
             InOrder inOrder = Mockito.inOrder(contractMapper, notificationService);
-            inOrder.verify(contractMapper).updateStatus(CONTRACT_ID, ContractStatus.CANCELLED);
+            inOrder.verify(contractMapper).transitionStatus(eq(CONTRACT_ID), any(), eq(ContractStatus.CANCELLED));
             inOrder.verify(notificationService, times(2)).markSpecificTypeAsRead(any(), any(), any());
         }
     }

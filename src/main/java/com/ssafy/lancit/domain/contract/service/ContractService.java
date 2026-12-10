@@ -249,10 +249,7 @@ public class ContractService {
             throw new CustomException(ErrorCode.INVALID_INPUT);
         }
 
-        contractMapper.updateStatus(
-                contractId,
-                ContractStatus.WAITING
-        );
+        transition(contractId, ContractStatus.PROPOSAL, ContractStatus.WAITING);
 
         notificationService.createNotification(
                 contract.getCompanyEmail(),
@@ -323,9 +320,9 @@ public class ContractService {
         ContractDocumentDTO document = ContractDocumentDTO.builder()
                 										  .contractId(contractId)
                 										  .build();
+        //상태 변경 — 먼저 선점해야 빈 계약서 row가 두 번 생기지 않는다
+        transition(contractId, ContractStatus.WAITING, ContractStatus.NEGOTIATING_A);
         contractDocumentMapper.insert(document);
-        //상태 변경
-        contractMapper.updateStatus(contractId, ContractStatus.NEGOTIATING_A);
     }
 
 
@@ -345,7 +342,7 @@ public class ContractService {
         contractDocumentMapper.update(document);
 
         //상태 변경
-        contractMapper.updateStatus(contractId, ContractStatus.NEGOTIATING_B);
+        transition(contractId, ContractStatus.NEGOTIATING_A, ContractStatus.NEGOTIATING_B);
         //알림 발송
         // 발송 행위 자체가 이전 PROPOSAL 알림에 대한 대응이므로 발송자(회사) 측 알림 클리어
         notificationService.markSpecificTypeAsRead(
@@ -374,7 +371,7 @@ public class ContractService {
         contractDocumentMapper.update(document);
         
         //상태 변경
-        contractMapper.updateStatus(contractId, ContractStatus.NEGOTIATING_C);
+        transition(contractId, ContractStatus.NEGOTIATING_B, ContractStatus.NEGOTIATING_C);
         //알림 발송
         notificationService.markSpecificTypeAsRead(
                 contract.getFreelancerEmail(), contractId, NotificationType.PROPOSAL);
@@ -405,6 +402,11 @@ public class ContractService {
         // 이미 생성된 PDF 존재 여부 확인 (방어 코드)
         ContractFileDTO existingPdf =contractFileMapper.findPdfByContractId(contractId);
         if (existingPdf != null) { throw new CustomException(ErrorCode.INVALID_INPUT); }
+
+        // 상태 선점 — PDF를 만들기 전에 NEGOTIATING_C → IN_PROGRESS를 조건부로 바꾼다.
+        // 동시에 들어온 승인 요청은 이 UPDATE에서 한 건만 성공하고, 나머지는 영향 행 0으로 차단된다.
+        // 뒤의 PDF 생성·저장이 실패하면 트랜잭션이 롤백되어 상태도 NEGOTIATING_C로 돌아간다.
+        transition(contractId, ContractStatus.NEGOTIATING_C, ContractStatus.IN_PROGRESS);
         
         //pdf를 byte[]로 생성
         byte[] pdfBytes =contractPdfService.generateContractPdf(document);
@@ -428,11 +430,6 @@ public class ContractService {
                         						 .build();
         contractFileMapper.insert(pdfFile); 
         contractDocumentMapper.updateConfirmedAt(contractId); // contractDocumentMapper에 확정일자 작성
-        //상태 변경
-        contractMapper.updateStatus( // 상태변경
-                contractId,
-                ContractStatus.IN_PROGRESS
-        );
     }
 
 
@@ -447,7 +444,7 @@ public class ContractService {
         contractValidator.validateCompletedPending(contract);
         
         //상태 변경
-        contractMapper.updateStatus(contractId, ContractStatus.COMPLETED);
+        transition(contractId, ContractStatus.COMPLETED_PENDING, ContractStatus.COMPLETED);
         //알림 발송
         notificationService.createNotification(
                 contract.getFreelancerEmail(),
@@ -510,10 +507,11 @@ public class ContractService {
 
         // IN_PROGRESS라면 -> CANCELLED 로 상태변경임
     	// + 계약서 PDF 삭제
+        // 파기도 먼저 상태를 선점한다. 같은 순간 최종 승인이 들어와도 둘 중 하나만 성공한다.
+        transition(contractId, contract.getStatus(), ContractStatus.CANCELLED);
         if (contract.getStatus() == ContractStatus.IN_PROGRESS) {
         		deleteContractPdf(contractId);
         	    contractCancelRequestMapper.delete(contractId);
-        	    contractMapper.updateStatus(contractId, ContractStatus.CANCELLED);
 
         } else {
             //완전 삭제 시 - PDF/컨펌파일 등 첨부파일도 정리 (소유자와 무관하게 시스템 삭제)
@@ -531,6 +529,16 @@ public class ContractService {
         
     }
     
+    /**
+     * 조건부 상태 전이. 현재 상태가 from일 때만 to로 바꾸고, 영향 행이 0이면
+     * 다른 요청이 먼저 상태를 바꾼 것이므로 CONTRACT_ALREADY_PROCESSED로 거절한다.
+     */
+    private void transition(Integer contractId, ContractStatus from, ContractStatus to) {
+        if (contractMapper.transitionStatus(contractId, from, to) != 1) {
+            throw new CustomException(ErrorCode.CONTRACT_ALREADY_PROCESSED);
+        }
+    }
+
     //계약서 삭제
     private void deleteContractPdf(Integer contractId) {
         ContractFileDTO pdfFile =contractFileMapper.findPdfByContractId(contractId);

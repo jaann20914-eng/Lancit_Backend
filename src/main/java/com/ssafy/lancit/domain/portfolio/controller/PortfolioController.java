@@ -124,6 +124,8 @@ public class PortfolioController {
     //------------------------지원 
     @GetMapping("/{fileId}/public-url")
     public ResponseEntity<ApiResponse<String>> getPublicUrl(@PathVariable int fileId) {
+        // 토큰 없이 열린 경로라 공개 포트폴리오 자료만 내준다 (그 외 유형·비공개는 403)
+        fileService.validatePublicAccess(fileId);
         String url = fileService.getSignedUrl(fileId);
         return ResponseEntity.ok(ApiResponse.ok(url));
     }

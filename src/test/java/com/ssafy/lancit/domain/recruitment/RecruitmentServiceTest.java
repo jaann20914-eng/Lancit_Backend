@@ -8,6 +8,9 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -733,6 +736,45 @@ class RecruitmentServiceTest {
         return request;
     }
 
+    @Test
+    @DisplayName("내 공고 목록 제안 가능 여부 - 공고 100건이어도 조회 1번 (N+1 제거)")
+    void getMyList_proposableFlag_singleQuery() {
+        List<RecruitmentDTO> list = new java.util.ArrayList<>();
+        for (int id = 1; id <= 100; id++) {
+            list.add(baseRecruitment(id));
+        }
+        given(recruitmentMapper.findMyList(eq(COMPANY_EMAIL), any(), any())).willReturn(list);
+        given(recruitmentMapper.countMyList(eq(COMPANY_EMAIL), any())).willReturn(100L);
+        given(recruitmentMapper.findTechStacksByRecruitmentIds(any())).willReturn(List.of());
+        // 3·50번 공고는 이미 제안했거나 다른 계약이 진행 중
+        given(recruitmentMapper.findNotProposableIds(any(), eq(USER_EMAIL))).willReturn(List.of(3, 50));
+
+        PageResponse<RecruitmentListItemResponse> result = recruitmentService.getMyList(
+                COMPANY_EMAIL, "COMPANY", new RecruitmentSearchCondition(), new PageRequest(), USER_EMAIL);
+
+        verify(recruitmentMapper, times(1)).findNotProposableIds(any(), eq(USER_EMAIL));
+        verify(recruitmentMapper, never()).isProposable(anyInt(), anyString());
+        assertThat(result.getContent()).hasSize(100);
+        assertThat(result.getContent())
+                .filteredOn(item -> !item.isProposable())
+                .extracting(RecruitmentListItemResponse::getRecruitmentId)
+                .containsExactly(3, 50);
+    }
+
+    @Test
+    @DisplayName("내 공고 목록 - 제안 대상 프리랜서가 없으면 제안 조회 자체를 하지 않음")
+    void getMyList_withoutFreelancer_skipsProposableQuery() {
+        given(recruitmentMapper.findMyList(eq(COMPANY_EMAIL), any(), any())).willReturn(List.of(baseRecruitment(1)));
+        given(recruitmentMapper.countMyList(eq(COMPANY_EMAIL), any())).willReturn(1L);
+        given(recruitmentMapper.findTechStacksByRecruitmentIds(any())).willReturn(List.of());
+
+        PageResponse<RecruitmentListItemResponse> result = recruitmentService.getMyList(
+                COMPANY_EMAIL, "COMPANY", new RecruitmentSearchCondition(), new PageRequest(), null);
+
+        verify(recruitmentMapper, never()).findNotProposableIds(any(), any());
+        assertThat(result.getContent().get(0).isProposable()).isTrue();
+    }
+
     private RecruitmentDTO baseRecruitment(int recruitmentId) {
         return RecruitmentDTO.builder()
                 .recruitmentId(recruitmentId)
@@ -747,11 +789,13 @@ class RecruitmentServiceTest {
                 .status(RecruitmentStatus.OPEN)
                 .workLocation("서울")
                 .budget(1_000_000)
-                .recruitmentStartAt(LocalDateTime.of(2026, 6, 1, 0, 0))
-                .recruitmentEndAt(LocalDateTime.of(2026, 6, 30, 0, 0))
-                .contractStartAt(LocalDateTime.of(2026, 7, 1, 0, 0))
-                .contractEndAt(LocalDateTime.of(2026, 8, 1, 0, 0))
-                .createdAt(LocalDateTime.of(2026, 6, 1, 0, 0))
+                // 모집 기간을 오늘 기준으로 잡는다. 날짜를 고정해 두면 마감일이 지나는 순간
+                // OPEN 공고가 EXPIRED로 바뀌어 '지원 가능' 테스트가 날짜에 따라 깨진다.
+                .recruitmentStartAt(LocalDateTime.now().minusDays(7))
+                .recruitmentEndAt(LocalDateTime.now().plusDays(30))
+                .contractStartAt(LocalDateTime.now().plusDays(31))
+                .contractEndAt(LocalDateTime.now().plusDays(60))
+                .createdAt(LocalDateTime.now().minusDays(7))
                 .applicantCount(0)
                 .build();
     }

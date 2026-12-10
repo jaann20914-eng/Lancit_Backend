@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verify;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -215,7 +216,7 @@ class CompanyBookmarkServiceTest {
                     .willReturn(List.of(talent1, talent2));
             given(companyBookmarkMapper.countTalents(any(), any(), anyBoolean(), anyString()))
                     .willReturn(2L);
-            given(fileService.getSignedUrl(10)).willReturn("https://signed.example/profile.png");
+            given(fileService.getSignedUrls(any())).willReturn(Map.of(10, "https://signed.example/profile.png"));
 
             PageResponse<TalentListDTO> result = bookmarkService.searchTalents(
                     "company@test.com", null, JobCategory.IT, false, pageRequest);
@@ -235,7 +236,7 @@ class CompanyBookmarkServiceTest {
                     .willReturn(List.of(talent1));
             given(companyBookmarkMapper.countTalents(any(), any(), eq(true), anyString()))
                     .willReturn(1L);
-            given(fileService.getSignedUrl(10)).willReturn("https://signed.example/profile.png");
+            given(fileService.getSignedUrls(any())).willReturn(Map.of(10, "https://signed.example/profile.png"));
 
             PageResponse<TalentListDTO> result = bookmarkService.searchTalents(
                     "company@test.com", null, JobCategory.IT, true, pageRequest);
@@ -254,7 +255,7 @@ class CompanyBookmarkServiceTest {
             given(companyBookmarkMapper.countTalents(
                     eq("홍길동"), eq(JobCategory.IT), anyBoolean(), eq("company@test.com")))
                     .willReturn(1L);
-            given(fileService.getSignedUrl(10)).willReturn("https://signed.example/profile.png");
+            given(fileService.getSignedUrls(any())).willReturn(Map.of(10, "https://signed.example/profile.png"));
 
             PageResponse<TalentListDTO> result = bookmarkService.searchTalents(
                     "company@test.com", "홍길동", JobCategory.IT, false, pageRequest);
@@ -272,7 +273,7 @@ class CompanyBookmarkServiceTest {
                     .willReturn(List.of(talent1, talent2));
             given(companyBookmarkMapper.countTalents(isNull(), any(), anyBoolean(), anyString()))
                     .willReturn(2L);
-            given(fileService.getSignedUrl(10)).willReturn("https://signed.example/profile.png");
+            given(fileService.getSignedUrls(any())).willReturn(Map.of(10, "https://signed.example/profile.png"));
 
             PageResponse<TalentListDTO> result = bookmarkService.searchTalents(
                     "company@test.com", null, JobCategory.IT, false, pageRequest);

@@ -32,7 +32,8 @@ public class OrphanFileCleanupScheduler {
 
         for (FileDTO file : orphans) {
             try {
-                fileService.delete(file.getFileId());
+                // 스케줄러에는 로그인 사용자가 없으므로 @OwnerCheck가 붙은 delete()가 아닌 시스템 삭제를 쓴다
+                fileService.deleteBySystem(file.getFileId());
 
                 log.info(
                     "고아 계약 파일 정리 완료. fileId={}",

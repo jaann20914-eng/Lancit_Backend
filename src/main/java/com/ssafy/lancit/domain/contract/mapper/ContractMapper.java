@@ -34,10 +34,12 @@ public interface ContractMapper {
     // 계약 아이디로 단건 조회
     ContractDTO findById(Integer contractId);
 
-    // 계약 상태 변경
-    int updateStatus(
+    // 계약 상태 변경 — 현재 상태가 from일 때만 바꾼다.
+    // 상태 확인과 변경을 한 SQL로 처리해, 동시에 들어온 요청 중 하나만 성공(영향 행 1)한다.
+    int transitionStatus(
             @Param("contractId") Integer contractId,
-            @Param("status") ContractStatus status
+            @Param("from") ContractStatus from,
+            @Param("to") ContractStatus to
     );
 
     // 계약 목록 조회

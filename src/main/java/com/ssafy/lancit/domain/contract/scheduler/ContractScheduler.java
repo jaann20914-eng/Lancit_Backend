@@ -32,10 +32,15 @@ public class ContractScheduler {
 
             ContractDTO contract = contractMapper.findById(contractId);
 
-            contractMapper.updateStatus(
+            // 그 사이 파기된 계약은 건너뛴다 (IN_PROGRESS일 때만 바뀐다)
+            int changed = contractMapper.transitionStatus(
                     contractId,
+                    ContractStatus.IN_PROGRESS,
                     ContractStatus.COMPLETED_PENDING
             );
+            if (changed != 1) {
+                continue;
+            }
 
             notificationService.createNotification(
                     contract.getCompanyEmail(),

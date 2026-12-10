@@ -13,6 +13,9 @@ public interface FileMapper {
     // 아이디로 filedto 찾기
     FileDTO findById(int fileId);
 
+    // 목록 화면용: 여러 파일을 IN 한 번으로 조회 (행마다 findById를 부르던 N+1 제거)
+    List<FileDTO> findByIds(@Param("fileIds") java.util.Collection<Integer> fileIds);
+
     // parentId 기준 파일 목록 조회
     List<FileDTO> findByParent(@Param("parentType") FileParentType parentType,
                                @Param("parentId") int parentId);
@@ -66,4 +69,7 @@ public interface FileMapper {
     
     List<FileDTO> findTempSignatureByEmail(String email);
     
+
+    // 채팅 파일을 읽으려는 사람이 그 파일이 올라간 채팅방의 참여자인지
+    boolean isChatFileParticipant(@Param("fileId") int fileId, @Param("email") String email);
 }
