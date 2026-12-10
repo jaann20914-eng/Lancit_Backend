@@ -1,5 +1,6 @@
 package com.ssafy.lancit.domain.file;
 
+import org.junit.jupiter.api.condition.EnabledIf;
 import com.google.cloud.storage.Blob;
 import com.google.cloud.storage.BlobId;
 import com.google.cloud.storage.Storage;
@@ -27,6 +28,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 
+// 비밀 설정·GCS 키·개발 DB가 있는 PC에서만 실행 (없으면 건너뜀 — LocalEnvironment 참고)
+@EnabledIf("com.ssafy.lancit.support.LocalEnvironment#hasSecrets")
 @SpringBootTest
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class FileServiceTest {
