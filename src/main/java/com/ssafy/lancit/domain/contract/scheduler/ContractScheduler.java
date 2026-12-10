@@ -25,12 +25,12 @@ public class ContractScheduler {
     @Transactional
     public void updateCompletedPendingContracts() {
 
-        List<Integer> contractIds =
+        // 대상과 당사자 이메일을 쿼리 1번으로 읽는다. 예전에는 대상 id만 읽고 계약마다 findById를 다시 불렀다.
+        List<ContractDTO> targets =
                 contractMapper.findCompletedPendingTargets();
 
-        for (Integer contractId : contractIds) {
-
-            ContractDTO contract = contractMapper.findById(contractId);
+        for (ContractDTO contract : targets) {
+            Integer contractId = contract.getContractId();
 
             // 그 사이 파기된 계약은 건너뛴다 (IN_PROGRESS일 때만 바뀐다)
             int changed = contractMapper.transitionStatus(

@@ -41,6 +41,7 @@ public enum ErrorCode {
     // 파일
     FILE_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "파일 업로드에 실패했습니다."),
     FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "파일을 찾을 수 없습니다."),
+    INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "업로드할 수 없는 파일 형식입니다."),
     
 
     // OwnerCheckAspect 에서 사용

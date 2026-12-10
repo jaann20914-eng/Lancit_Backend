@@ -1,5 +1,6 @@
 package com.ssafy.lancit.domain.dashboard;
 
+import org.junit.jupiter.api.condition.EnabledIf;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ssafy.lancit.domain.dashboard.dto.CompanyDashboardResponse;
@@ -22,6 +23,8 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+// 비밀 설정·GCS 키·개발 DB가 있는 PC에서만 실행 (없으면 건너뜀 — LocalEnvironment 참고)
+@EnabledIf("com.ssafy.lancit.support.LocalEnvironment#hasSecrets")
 @MybatisTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional

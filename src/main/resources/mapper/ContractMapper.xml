@@ -234,8 +234,8 @@
 
 
     <!-- 계약 종료일 경과 대상 조회 (IN_PROGRESS + 종료일 < 오늘) -->
-    <select id="findCompletedPendingTargets" resultType="java.lang.Integer">
-        SELECT cd.contract_id
+    <select id="findCompletedPendingTargets" resultType="ContractDTO">
+        SELECT DISTINCT c.contract_id, c.company_email, c.freelancer_email
         FROM contract_document cd
         JOIN contract c ON cd.contract_id = c.contract_id
         WHERE c.status = 'IN_PROGRESS'
