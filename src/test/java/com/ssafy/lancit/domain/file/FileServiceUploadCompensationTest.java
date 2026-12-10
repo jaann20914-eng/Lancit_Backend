@@ -228,7 +228,7 @@ class FileServiceUploadCompensationTest {
 
     @Test
     @DisplayName("형식이 맞지 않는 파일이 하나라도 섞이면 아무것도 GCS에 올리지 않는다")
-    void invalidFileType_rejectedBeforeAnyUpload() {
+    void invalidFileType_rejectedBeforeAnyUpload() throws Exception {
         List<MultipartFile> mixed = new ArrayList<>(files(2));
         mixed.add(new MockMultipartFile("files", "setup.exe", "application/octet-stream", new byte[]{1}));
 
