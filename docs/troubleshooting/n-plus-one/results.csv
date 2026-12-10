@@ -1,0 +1,7 @@
+case,size,before_queries,after_queries,before_p50_ms,before_p95_ms,after_p50_ms,after_p95_ms
+talent_signed_url,10,10,1,18.568,20.556,1.944,2.299
+talent_signed_url,50,50,1,86.290,114.730,2.217,2.653
+talent_signed_url,100,100,1,183.018,217.370,2.498,3.116
+recruitment_proposable,10,10,1,21.392,24.474,2.564,3.521
+recruitment_proposable,50,50,1,100.111,113.470,3.144,3.866
+recruitment_proposable,100,100,1,186.890,208.727,3.522,4.405
